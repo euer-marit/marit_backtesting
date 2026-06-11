@@ -388,14 +388,21 @@ def plot_monthly_heatmap(
         raise RuntimeError("Must call calculate_equity() first.")
     
     # Calculate monthly returns
-    monthly = bt.equity_curve.resample('ME').last().pct_change().dropna() * 100
+    # Compound daily net returns within each month. Using month-end equity
+    # pct_change() would drop the first (partial) month as NaN; compounding
+    # captures it while giving identical values for all other months.
+    monthly = ((1 + bt.net_returns).resample('ME').prod() - 1) * 100
     monthly_df = monthly.to_frame(name='return')
     monthly_df['Year'] = monthly_df.index.year
     monthly_df['Month'] = monthly_df.index.month
     
     pivot = monthly_df.pivot(index='Year', columns='Month', values='return')
-    pivot.columns = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 
-                     'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][:len(pivot.columns)]
+    # Map each actual month number (the pivot columns) to its name. Slicing the
+    # name list positionally mislabels months whenever a year is missing some
+    # months (e.g. a partial first/last year of the backtest).
+    _month_names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+                    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+    pivot.columns = [_month_names[m - 1] for m in pivot.columns]
     
     fig = go.Figure(data=go.Heatmap(
         z=pivot.values,
@@ -448,13 +455,17 @@ def plot_quarterly_heatmap(
         raise RuntimeError("Must call calculate_equity() first.")
     
     # Calculate quarterly returns
-    quarterly = bt.equity_curve.resample('QE').last().pct_change().dropna() * 100
+    # Compound daily net returns within each quarter (includes the first
+    # partial quarter, unlike month-end equity pct_change()).
+    quarterly = ((1 + bt.net_returns).resample('QE').prod() - 1) * 100
     quarterly_df = quarterly.to_frame(name='return')
     quarterly_df['Year'] = quarterly_df.index.year
     quarterly_df['Quarter'] = quarterly_df.index.quarter
     
     pivot = quarterly_df.pivot(index='Year', columns='Quarter', values='return')
-    pivot.columns = ['Q1', 'Q2', 'Q3', 'Q4'][:len(pivot.columns)]
+    # Label by the actual quarter number; positional slicing mislabels quarters
+    # when a partial year is missing some quarters.
+    pivot.columns = [f'Q{q}' for q in pivot.columns]
     
     fig = go.Figure(data=go.Heatmap(
         z=pivot.values,
@@ -925,7 +936,9 @@ def generate_report(
     ), row=2, col=2)
     
     # 5. Monthly Heatmap WITH ANNOTATIONS
-    monthly = equity.resample('ME').last().pct_change().dropna() * 100
+    # Compound daily net returns within each month so the first partial month
+    # is included (month-end equity pct_change() would drop it as NaN).
+    monthly = ((1 + bt.net_returns).resample('ME').prod() - 1) * 100
     monthly_df = monthly.to_frame(name='return')
     monthly_df['Year'] = monthly_df.index.year
     monthly_df['Month'] = monthly_df.index.month
@@ -934,9 +947,13 @@ def generate_report(
     # Create text annotations for monthly heatmap
     text_m = [[f"{v:.1f}%" if not np.isnan(v) else "" for v in row] for row in pivot_m.values]
     
+    # Map each actual month number to its name (positional slicing mislabels
+    # months when a partial year is missing some months).
+    _month_names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+                    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
     fig.add_trace(go.Heatmap(
-        z=pivot_m.values, 
-        x=['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][:pivot_m.shape[1]], 
+        z=pivot_m.values,
+        x=[_month_names[m - 1] for m in pivot_m.columns],
         y=pivot_m.index,
         colorscale='RdYlGn', zmid=0, showscale=False,
         text=text_m,
@@ -945,7 +962,9 @@ def generate_report(
     ), row=3, col=1)
     
     # 6. Quarterly Heatmap WITH ANNOTATIONS
-    quarterly = equity.resample('QE').last().pct_change().dropna() * 100
+    # Compound daily net returns within each quarter (includes the first
+    # partial quarter).
+    quarterly = ((1 + bt.net_returns).resample('QE').prod() - 1) * 100
     quarterly_df = quarterly.to_frame(name='return')
     quarterly_df['Year'] = quarterly_df.index.year
     quarterly_df['Quarter'] = quarterly_df.index.quarter
@@ -955,8 +974,8 @@ def generate_report(
     text_q = [[f"{v:.1f}%" if not np.isnan(v) else "" for v in row] for row in pivot_q.values]
     
     fig.add_trace(go.Heatmap(
-        z=pivot_q.values, 
-        x=['Q1', 'Q2', 'Q3', 'Q4'][:len(pivot_q.columns)], 
+        z=pivot_q.values,
+        x=[f'Q{q}' for q in pivot_q.columns],
         y=pivot_q.index,
         colorscale='RdYlGn', zmid=0, showscale=False,
         text=text_q,
